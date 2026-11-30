@@ -1,0 +1,47 @@
+
+#include "osm-imx95-eb4.dts"
+
+&lpi2c4 {
+
+        //U1601 RTC PCF8563ATT/AJ_NXP
+        pcf85063a: rtc@51 {
+                compatible = "nxp,pcf85063";
+		wakeup-source;
+        };
+};
+
+/delete-node/ &st33htpm0;
+
+&lpspi7 {
+	//U1603 with SPI_C Channel 1
+        st33htpm1: st33htpm@1 {
+                compatible = "st,st33htpm-spi", "tcg,tpm_tis-spi";
+                reg = <1>;
+                spi-max-frequency = <10000000>;
+                pinctrl-names = "default";
+                pinctrl-0 = <&pinctrl_tpm>;
+                interrupt-parent = <&gpio5>;
+                interrupts = <6 IRQ_TYPE_LEVEL_LOW>;
+                reset-gpios = <&gpio5 7 GPIO_ACTIVE_LOW>;
+                status = "okay";
+        };
+};
+
+/delete-node/ &flash0;
+
+&flexspi1 {
+
+	flash1: W25Q128JV@1 {
+		reg = <1>;
+		#address-cells = <1>;
+		#size-cells = <1>;
+		compatible = "jedec,spi-nor";
+		spi-max-frequency = <39900000>;
+		//spi-max-frequency = <3990000>;
+		spi-tx-bus-width = <4>;
+		spi-rx-bus-width = <4>;
+	};
+};
+
+
+

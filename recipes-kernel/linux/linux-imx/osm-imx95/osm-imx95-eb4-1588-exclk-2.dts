@@ -1,0 +1,47 @@
+
+#include "osm-imx95-eb4.dts"
+
+&netc_timer {
+	fsl,clk-select = <2>;
+};
+
+&usdhc2 {
+	status = "disabled";
+};
+
+&scmi_iomuxc {
+	pinctrl_system_gpio: i2c2systemgrp {
+		fsl,pins = <
+			//GPIO_A0_1V8
+			IMX95_PAD_GPIO_IO18__GPIO2_IO_BIT18				0x1fe	//not pull down,not pull up ,Fast slew rate, drive X6
+			//GPIO_A1_1V8
+			IMX95_PAD_GPIO_IO19__GPIO2_IO_BIT19				0x1fe	//not pull down,not pull up ,Fast slew rate, drive X6
+			//GPIO_A2_1V8
+			IMX95_PAD_GPIO_IO33__GPIO5_IO_BIT13				0x1fe	//not pull down,not pull up ,Fast slew rate, drive X6
+			//GPIO_A3_1V8
+			IMX95_PAD_GPIO_IO34__GPIO5_IO_BIT14				0x1fe	//not pull down,not pull up ,Fast slew rate, drive X6
+			//GPIO_A4_1V8
+			IMX95_PAD_XSPI1_DATA4__GPIO5_IO_BIT4			0x1fe	//not pull down,not pull up ,Fast slew rate, drive X6
+			//GPIO_A5_1V8
+			IMX95_PAD_XSPI1_DATA5__GPIO5_IO_BIT5			0x1fe	//not pull down,not pull up ,Fast slew rate, drive X6
+			//GPIO_B0_1V8
+			IMX95_PAD_XSPI1_DATA6__GPIO5_IO_BIT6			0x1fe	//not pull down,not pull up ,Fast slew rate, drive X6
+			//GPIO_B1_1V8
+			IMX95_PAD_XSPI1_DATA7__GPIO5_IO_BIT7			0x1fe	//not pull down,not pull up ,Fast slew rate, drive X6
+			//USB1_OC#_1V8
+			IMX95_PAD_ENET2_MDC__GPIO4_IO_BIT14				0x1fe	//not pull down,not pull up ,Fast slew rate, drive X6
+			//USB2_OC#_1V8
+			IMX95_PAD_ENET2_MDIO__GPIO4_IO_BIT15			0x1fe	//not pull down,not pull up ,Fast slew rate, drive X6
+
+
+			IMX95_PAD_SD2_DATA1__NETCMIX_TOP_NETC_TMR_1588_CLK	0x57e
+			IMX95_PAD_SD2_CLK__NETCMIX_TOP_NETC_TMR_1588_PP1 0x57e
+			IMX95_PAD_SD2_DATA0__NETCMIX_TOP_NETC_TMR_1588_PP2	0x57e
+			IMX95_PAD_SD2_CMD__NETCMIX_TOP_NETC_TMR_1588_TRIG2	0x57e
+			IMX95_PAD_SD2_CD_B__NETCMIX_TOP_NETC_TMR_1588_TRIG1 0x57e
+
+		>;
+	};
+
+};
+

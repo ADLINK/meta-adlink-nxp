@@ -1,0 +1,1092 @@
+From e421fa6befbd93704d7a8fac512f02b42b850b18 Mon Sep 17 00:00:00 2001
+From: "shangavelan.m" <shangavelan.m@adlinktech.com>
+Date: Fri, 13 Nov 2026 15:14:04 +0530
+Subject: [PATCH] OSM-IMX95 :Add Board support
+
+Signed-off-by: shangavelan.m <shangavelan.m@adlinktech.com>
+Upstream-Status: Inappropriate [board-specific]
+---
+ arch/arm/mach-imx/imx9/Kconfig       |   6 +
+ board/adlink/osm_imx95/Kconfig       |  28 ++
+ board/adlink/osm_imx95/Makefile      |  11 +
+ board/adlink/osm_imx95/osm_imx95.c   | 628 +++++++++++++++++++++++++++
+ board/adlink/osm_imx95/osm_imx95.env | 166 +++++++
+ board/adlink/osm_imx95/spl.c         | 139 ++++++
+ include/configs/osm_imx95.h          |  35 ++
+ 7 files changed, 1013 insertions(+)
+ create mode 100644 board/adlink/osm_imx95/Kconfig
+ create mode 100644 board/adlink/osm_imx95/Makefile
+ create mode 100644 board/adlink/osm_imx95/osm_imx95.c
+ create mode 100644 board/adlink/osm_imx95/osm_imx95.env
+ create mode 100644 board/adlink/osm_imx95/spl.c
+ create mode 100644 include/configs/osm_imx95.h
+
+diff --git a/arch/arm/mach-imx/imx9/Kconfig b/arch/arm/mach-imx/imx9/Kconfig
+index ceb142521a3..b2bd0756b9f 100644
+--- a/arch/arm/mach-imx/imx9/Kconfig
++++ b/arch/arm/mach-imx/imx9/Kconfig
+@@ -208,6 +208,11 @@ config TARGET_LEC_IMX95
+         imply BOOTSTD_BOOTCOMMAND
+         imply BOOTSTD_FULL
+ 
++config TARGET_OSM_IMX95
++        bool "osm_imx95"
++        select IMX95
++        imply BOOTSTD_BOOTCOMMAND
++        imply BOOTSTD_FULL
+ 
+ config TARGET_IMX952_EVK
+ 	bool "imx952_evk"
+@@ -294,5 +299,6 @@ source "board/nxp/imx952_evk/Kconfig"
+ source "board/toradex/smarc-imx95/Kconfig"
+ source "board/toradex/verdin-imx95/Kconfig"
+ source "board/adlink/lec_imx95/Kconfig"
++source "board/adlink/osm_imx95/Kconfig"
+ 
+ endif
+diff --git a/board/adlink/osm_imx95/Kconfig b/board/adlink/osm_imx95/Kconfig
+new file mode 100644
+index 00000000000..05e610ccecc
+--- /dev/null
++++ b/board/adlink/osm_imx95/Kconfig
+@@ -0,0 +1,28 @@
++if TARGET_LEC_IMX95 || TARGET_OSM_IMX95
++
++config SYS_BOARD
++	default "osm_imx95"
++
++config SYS_VENDOR
++	default "adlink"
++
++config SYS_CONFIG_NAME
++	default "osm_imx95"
++
++endif
++
++if TARGET_LEC_IMX95
++
++config SKUGPIO
++	bool
++	default y
++
++endif
++
++if TARGET_OSM_IMX95
++
++config SKUADC
++	bool
++	default y
++
++endif
+diff --git a/board/adlink/osm_imx95/Makefile b/board/adlink/osm_imx95/Makefile
+new file mode 100644
+index 00000000000..bf2cbf66aa9
+--- /dev/null
++++ b/board/adlink/osm_imx95/Makefile
+@@ -0,0 +1,11 @@
++#
++# Copyright 2025 NXP
++#
++# SPDX-License-Identifier:      GPL-2.0+
++#
++
++obj-y += osm_imx95.o
++
++ifdef CONFIG_SPL_BUILD
++obj-y += spl.o
++endif
+diff --git a/board/adlink/osm_imx95/osm_imx95.c b/board/adlink/osm_imx95/osm_imx95.c
+new file mode 100644
+index 00000000000..47778cfaaf0
+--- /dev/null
++++ b/board/adlink/osm_imx95/osm_imx95.c
+@@ -0,0 +1,628 @@
++// SPDX-License-Identifier: GPL-2.0+
++/*
++ * Copyright 2025 NXP
++ */
++
++#include <env.h>
++#include <efi_loader.h>
++#include <init.h>
++#include <fdt_support.h>
++#include <asm/gpio.h>
++#include <asm/arch/clock.h>
++#include <usb.h>
++#include "../common/tcpc.h"
++#include <dwc3-uboot.h>
++#include <linux/bitfield.h>
++#include <linux/bitops.h>
++#include <linux/delay.h>
++#include <power/regulator.h>
++#include <scmi_agent.h>
++#include "../dts/upstream/src/arm64/freescale/imx95-power.h"
++#include <i2c.h>
++#include <asm/arch/sys_proto.h>
++#include <dm/uclass.h>
++#include <dm/uclass-internal.h>
++
++#ifdef CONFIG_SKUGPIO
++//A2
++#define SKU_CFG_DDR_2G  0x00
++#define SKU_CFG_DDR_4G  0x02
++#define SKU_CFG_DDR_8G  0x04
++#define SKU_CFG_DDR_16G 0x06
++
++#define PDIR (0x50)
++
++#endif
++
++#ifdef CONFIG_SKUADC
++
++extern int sku_adc(void);
++
++#define SKU_CFG_DDR_2G      0x00
++#define SKU_CFG_DDR_4G      0x01
++#define SKU_CFG_DDR_8G      0x02
++#define SKU_CFG_DDR_16G     0x03
++
++#endif
++
++extern int board_fix_fdt_fuse(void *fdt);
++
++#if CONFIG_IS_ENABLED(EFI_HAVE_CAPSULE_SUPPORT)
++#define IMX_BOOT_IMAGE_GUID \
++	EFI_GUID(0x2c4db6b3, 0x0b15, 0x4a36, 0xbe, 0xae, \
++		 0x1e, 0xa1, 0x35, 0x46, 0x4f, 0x5b)
++
++struct efi_fw_image fw_images[] = {
++	{
++		.image_type_id = IMX_BOOT_IMAGE_GUID,
++		.fw_name = u"IMX95-EVK-RAW",
++		.image_index = 1,
++	},
++};
++
++struct efi_capsule_update_info update_info = {
++	.dfu_string = "mmc 0=flash-bin raw 0 0x2000 mmcpart 1",
++	.num_images = ARRAY_SIZE(fw_images),
++	.images = fw_images,
++};
++#endif /* EFI_HAVE_CAPSULE_SUPPORT */
++
++#ifdef CONFIG_USB_TCPC
++struct tcpc_port port;
++#ifdef CONFIG_TARGET_IMX95_15X15_EVK
++struct tcpc_port portpd;
++struct tcpc_port_config port_config = {
++	.i2c_bus = 2, /* i2c3 */
++	.addr = 0x50,
++	.port_type = TYPEC_PORT_DRP,
++	.disable_pd = true,
++};
++
++struct tcpc_port_config portpd_config = {
++	.i2c_bus = 2, /*i2c3*/
++	.addr = 0x52,
++	.port_type = TYPEC_PORT_UFP,
++	.max_snk_mv = 20000,
++	.max_snk_ma = 3000,
++	.max_snk_mw = 15000,
++	.op_snk_mv = 9000,
++};
++#else
++struct tcpc_port_config port_config = {
++	.i2c_bus = 6, /* i2c7 */
++	.addr = 0x50,
++	.port_type = TYPEC_PORT_DRP,
++	.disable_pd = true,
++};
++#endif
++
++ulong tca_base = USB1_BASE_ADDR + 0xfc000;
++
++void tca_mux_select(enum typec_cc_polarity pol)
++{
++	u32 val;
++
++	if (!tca_base)
++		return;
++
++	/* Set OP mode to System configure Mode */
++	clrbits_le32(tca_base + 0x10, 0x3);
++
++	val = readl(tca_base + 0x30);
++
++	setbits_le32(tca_base + 0x18, BIT(3));
++	udelay(1);
++
++	if (pol == TYPEC_POLARITY_CC1)
++		clrbits_le32(tca_base + 0x18, BIT(2));
++	else
++		setbits_le32(tca_base + 0x18, BIT(2));
++
++	udelay(1);
++
++	clrbits_le32(tca_base + 0x18, BIT(3));
++}
++
++static void setup_typec(void)
++{
++	int ret;
++
++	tca_base = USB1_BASE_ADDR + 0xfc000;
++
++#ifdef CONFIG_TARGET_IMX95_15X15_EVK
++	struct gpio_desc ext_12v_desc;
++
++	ret = tcpc_init(&portpd, portpd_config, NULL);
++	if (ret) {
++		printf("%s: tcpc portpd init failed, err=%d\n",
++		       __func__, ret);
++	} else if (tcpc_pd_sink_check_charging(&portpd)) {
++		printf("Power supply on USB PD\n");
++
++		/* Enable EXT 12V */
++		ret = dm_gpio_lookup_name("gpio@22_1", &ext_12v_desc);
++		if (ret) {
++			printf("%s lookup gpio@22_1 failed ret = %d\n", __func__, ret);
++			return;
++		}
++
++		ret = dm_gpio_request(&ext_12v_desc, "ext_12v_en");
++		if (ret) {
++			printf("%s request ext_12v_en failed ret = %d\n", __func__, ret);
++			return;
++		}
++
++		/* Enable PER 12V regulator */
++		dm_gpio_set_dir_flags(&ext_12v_desc, GPIOD_IS_OUT | GPIOD_IS_OUT_ACTIVE);
++	}
++#endif
++
++	ret = tcpc_init(&port, port_config, &tca_mux_select);
++	if (ret) {
++		printf("%s: tcpc init failed, err=%d\n", __func__, ret);
++		return;
++	}
++}
++#endif
++
++static int imx9_scmi_power_domain_enable(u32 domain, bool enable)
++{
++	struct udevice *dev;
++	int ret;
++
++	ret = uclass_get_device_by_name(UCLASS_CLK, "protocol@14", &dev);
++	if (ret)
++		return ret;
++
++	return scmi_pwd_state_set(dev, 0, domain, enable ? 0 : BIT(30));
++}
++
++int board_usb_init(int index, enum usb_init_type init)
++{
++	int ret = 0;
++
++	if (index == 0 && init == USB_INIT_DEVICE) {
++#ifdef CONFIG_USB_TCPC
++		ret = tcpc_setup_ufp_mode(&port);
++		if (ret)
++			return ret;
++#endif
++	} else if (index == 0 && init == USB_INIT_HOST) {
++#ifdef CONFIG_USB_TCPC
++		ret = tcpc_setup_dfp_mode(&port);
++#endif
++		return ret;
++	}
++
++	return 0;
++}
++
++int board_usb_cleanup(int index, enum usb_init_type init)
++{
++	int ret = 0;
++	if (index == 0 && init == USB_INIT_HOST) {
++#ifdef CONFIG_USB_TCPC
++		ret = tcpc_disable_src_vbus(&port);
++#endif
++	}
++
++	return ret;
++}
++
++static void netc_phy_rst(const char *gpio_name, const char *label)
++{
++	int ret;
++	struct gpio_desc desc;
++
++	/* ENET_RST_B */
++	ret = dm_gpio_lookup_name(gpio_name, &desc);
++	if (ret) {
++		printf("%s lookup %s failed ret = %d\n", __func__, gpio_name, ret);
++		return;
++	}
++
++	ret = dm_gpio_request(&desc, label);
++	if (ret) {
++		printf("%s request %s failed ret = %d\n", __func__, label, ret);
++		return;
++	}
++
++	/* assert the ENET_RST_B */
++	dm_gpio_set_dir_flags(&desc, GPIOD_IS_OUT | GPIOD_IS_OUT_ACTIVE | GPIOD_ACTIVE_LOW);
++	udelay(10000);
++	dm_gpio_set_value(&desc, 0); /* deassert the ENET_RST_B */
++	udelay(80000);
++
++}
++
++static void __maybe_unused netc_regulator_enable(const char *devname, bool enable)
++{
++	int ret;
++	struct udevice *dev;
++
++	ret = regulator_get_by_devname(devname, &dev);
++	if (ret) {
++		printf("Get %s regulator failed %d\n", devname, ret);
++		return;
++	}
++
++	ret = regulator_set_enable_if_allowed(dev, enable);
++	if (ret) {
++		printf("%s %s regulator %d\n",
++			enable ? "Enable": "Disable", devname, ret);
++		return;
++	}
++}
++
++void netc_init(void)
++{
++	int ret;
++
++	ret = imx9_scmi_power_domain_enable(IMX95_PD_NETC, false);
++	udelay(10000);
++
++	/* Power up the NETC MIX. */
++	ret = imx9_scmi_power_domain_enable(IMX95_PD_NETC, true);
++	if (ret) {
++		printf("SCMI_POWWER_STATE_SET Failed for NETC MIX\n");
++		return;
++	}
++
++#ifdef CONFIG_TARGET_IMX95_15X15_EVK
++	netc_phy_rst("gpio@22_4", "ENET1_RST_B");
++	netc_phy_rst("gpio@22_5", "ENET2_RST_B");
++#else
++	//netc_phy_rst("i2c5_io@21_2", "ENET1_RST_B");
++
++	/* Enable in SW count */
++	netc_regulator_enable("regulator-aqr-stby", true);
++	netc_regulator_enable("regulator-mac-stby", true);
++	netc_regulator_enable("regulator-aqr-en", true);
++	netc_regulator_enable("regulator-mac-en", true);
++
++	/* Disable regulator to have explicit reset to AQR PHY and clock generator */
++	udelay(10000);
++	netc_regulator_enable("regulator-aqr-stby", false);
++	netc_regulator_enable("regulator-mac-stby", false);
++	netc_regulator_enable("regulator-aqr-en", false);
++	netc_regulator_enable("regulator-mac-en", false);
++
++	udelay(10000);
++	netc_regulator_enable("regulator-aqr-stby", true);
++	netc_regulator_enable("regulator-mac-stby", true);
++
++#endif
++}
++
++static void flexspi_nor_steup(void)
++{
++	struct gpio_desc desc;
++	int ret;
++
++	if (!IS_ENABLED(CONFIG_TARGET_IMX95_15X15_EVK))
++		return;
++
++	/* Power cycle the M2 3V3 */
++	ret = dm_gpio_lookup_name("gpio@22_10", &desc);
++	if (ret)
++		return;
++
++	ret = dm_gpio_request(&desc, "M2_PWREN");
++	if (ret)
++		return;
++
++	dm_gpio_set_dir_flags(&desc, GPIOD_IS_OUT);
++	dm_gpio_set_value(&desc, 0);
++	udelay(100000);
++	dm_gpio_set_value(&desc, 1);
++
++	/* Enable 1.8V LDO */
++	ret = dm_gpio_lookup_name("gpio@22_11", &desc);
++	if (ret)
++		return;
++
++	ret = dm_gpio_request(&desc, "M2_DIS1");
++	if (ret)
++		return;
++
++	dm_gpio_set_dir_flags(&desc, GPIOD_IS_OUT);
++	dm_gpio_set_value(&desc, 1);
++
++	/* Deassert M2_SD3_nRST */
++	ret = dm_gpio_lookup_name("GPIO5_9", &desc);
++	if (ret)
++		return;
++
++	ret = dm_gpio_request(&desc, "M2_SD3_nRST");
++	if (ret)
++		return;
++
++	dm_gpio_set_dir_flags(&desc, GPIOD_IS_OUT);
++	dm_gpio_set_value(&desc, 1);
++}
++
++void lvds_backlight_on(void)
++{
++	struct udevice *dev;
++	int ret;
++	u8 reg;
++
++	if (!IS_ENABLED(CONFIG_TARGET_IMX95_15X15_EVK))
++		return;
++
++	ret = i2c_get_chip_for_busnum(2, 0x62, 1, &dev);
++	if (ret) {
++		printf("%s: Cannot find pca9632 led dev\n",
++		       __func__);
++		return;
++	}
++
++	reg = 1;
++	dm_i2c_write(dev, 0x1, &reg, 1);
++
++	reg = 5;
++	dm_i2c_write(dev, 0x8, &reg, 1);
++}
++
++int board_init(void)
++{
++	int ret;
++	ret = imx9_scmi_power_domain_enable(IMX95_PD_HSIO_TOP, true);
++	if (ret) {
++		printf("SCMI_POWWER_STATE_SET Failed for USB\n");
++		return ret;
++	}
++
++	imx9_scmi_power_domain_enable(IMX95_PD_DISPLAY, false);
++	imx9_scmi_power_domain_enable(IMX95_PD_CAMERA, false);
++
++#if defined(CONFIG_USB_TCPC)
++	//setup_typec();
++#endif
++
++#if IS_ENABLED(CONFIG_TARGET_IMX95_19X19_EVK)
++	netc_regulator_enable("regulator-m2-pwr", true);
++#endif
++
++	netc_init();
++
++	flexspi_nor_steup();
++
++	power_on_m7("mx95lec");
++
++	lvds_backlight_on();
++
++	return 0;
++}
++
++int board_late_init(void)
++{
++	if (IS_ENABLED(CONFIG_ENV_IS_IN_MMC))
++		board_late_mmc_env_init();
++
++	env_set("sec_boot", "no");
++#ifdef CONFIG_AHAB_BOOT
++	env_set("sec_boot", "yes");
++#endif
++
++	return 0;
++}
++
++#ifdef CONFIG_OF_BOARD_SETUP
++int ft_board_setup(void *blob, struct bd_info *bd)
++{
++	char *p, *b, *s;
++	char *token = NULL;
++	int i, ret = 0;
++	u64 base[CONFIG_NR_DRAM_BANKS] = {0};
++	u64 size[CONFIG_NR_DRAM_BANKS] = {0};
++
++	p = env_get("jh_root_mem");
++	if (!p)
++		return 0;
++
++	i = 0;
++	token = strtok(p, ",");
++	while (token) {
++		if (i >= CONFIG_NR_DRAM_BANKS) {
++			printf("Error: The number of size@base exceeds CONFIG_NR_DRAM_BANKS.\n");
++			return -EINVAL;
++		}
++
++		b = token;
++		s = strsep(&b, "@");
++		if (!s) {
++			printf("The format of jh_root_mem is size@base[,size@base...].\n");
++			return -EINVAL;
++		}
++		base[i] = simple_strtoull(b, NULL, 16);
++		size[i] = simple_strtoull(s, NULL, 16);
++		token = strtok(NULL, ",");
++		i++;
++	}
++
++	ret = fdt_fixup_memory_banks(blob, base, size, CONFIG_NR_DRAM_BANKS);
++	if (ret)
++		return ret;
++
++	return 0;
++}
++#endif
++
++void board_quiesce_devices(void)
++{
++	int ret;
++	struct uclass *uc_dev;
++
++	ret = imx9_scmi_power_domain_enable(IMX95_PD_HSIO_TOP, false);
++	if (ret) {
++		printf("%s: Failed for HSIO MIX: %d\n", __func__, ret);
++		return;
++	}
++
++	ret = imx9_scmi_power_domain_enable(IMX95_PD_NETC, false);
++	if (ret) {
++		printf("%s: Failed for NETC MIX: %d\n", __func__, ret);
++		return;
++	}
++
++	ret = uclass_get(UCLASS_SPI_FLASH, &uc_dev);
++	if (uc_dev)
++		ret = uclass_destroy(uc_dev);
++	if (ret)
++		printf("couldn't remove SPI FLASH devices\n");
++}
++
++#if IS_ENABLED(CONFIG_OF_BOARD_FIXUP)
++
++#if IS_ENABLED(CONFIG_TARGET_IMX95_15X15_EVK)
++static void change_fdt_mido_pins(void *fdt)
++{
++	int nodeoff, ret;
++	u32 enet1_pins[12] = { 0x00B8, 0x02BC, 0x0424, 0x00, 0x00, 0x57e,
++		0x00BC, 0x02C0, 0x0428, 0x00, 0x00, 0x97e};
++
++	nodeoff = fdt_path_offset(fdt, "/firmware/scmi/protocol@19/emdiogrp");
++	if (nodeoff > 0) {
++
++		int i;
++		for (i = 0; i < 12; i++) {
++			enet1_pins[i] = cpu_to_fdt32(enet1_pins[i]);
++		}
++
++		ret = fdt_setprop(fdt, nodeoff, "fsl,pins", enet1_pins, 12 * sizeof(u32));
++		if (ret)
++			printf("fdt_setprop fsl,pins error %d\n", ret);
++		else
++			debug("Update MDIO pins ok\n");
++	}
++}
++
++static int board_fix_15x15_evk(void *fdt)
++{
++	int ret;
++	struct udevice *bus;
++	struct udevice *i2c_dev = NULL;
++
++	ret = uclass_get_device_by_seq(UCLASS_I2C, 2, &bus);
++	if (ret) {
++		printf("%s: Can't find I2C bus 2\n", __func__);
++		return 0;
++	}
++
++	ret = dm_i2c_probe(bus, 0x50, 0, &i2c_dev);
++	if (ret) {
++		ret = dm_i2c_probe(bus, 0x20, 0, &i2c_dev);
++		if (!ret) {
++			debug("Find Audio board\n");
++			change_fdt_mido_pins(fdt);
++		}
++	}
++
++	return 0;
++}
++
++#else
++static void disable_fdt_resources(void *fdt)
++{
++	int i = 0;
++	int nodeoff, ret;
++	const char *status = "disabled";
++	static const char * const dsi_nodes[] = {
++		"/soc/bus@42000000/i2c@426b0000",
++		"/soc/bus@42000000/i2c@426d0000",
++		"/soc/system-controller@4cde0000"
++	};
++
++	for (i = 0; i < ARRAY_SIZE(dsi_nodes); i++) {
++		nodeoff = fdt_path_offset(fdt, dsi_nodes[i]);
++		if (nodeoff > 0) {
++set_status:
++			ret = fdt_setprop(fdt, nodeoff, "status", status,
++					  strlen(status) + 1);
++			if (ret == -FDT_ERR_NOSPACE) {
++				ret = fdt_increase_size(fdt, 512);
++				if (!ret)
++					goto set_status;
++			}
++		}
++	}
++}
++
++static int board_fix_19x19_evk(void *fdt)
++{
++	char cfgname[SCMI_MISC_MAX_CFGNAME];
++	u32 msel;
++	int ret;
++	const char *netcfg = "mx95netc";
++
++	ret = scmi_misc_cfginfo(&msel, cfgname);
++	if (!ret) {
++		debug("SM: %s\n", cfgname);
++		if (!strcmp(netcfg, cfgname))
++			disable_fdt_resources(fdt);
++	}
++
++	return 0;
++}
++#endif
++
++int board_fix_fdt(void *fdt)
++{
++	/* Remove nodes based on fuses. */
++	board_fix_fdt_fuse(fdt);
++	
++#if IS_ENABLED(CONFIG_TARGET_IMX95_15X15_EVK)
++	return board_fix_15x15_evk(fdt);
++#else
++	return board_fix_19x19_evk(fdt);
++#endif
++}
++#endif
++int board_phys_sdram_size(phys_size_t *size)
++{
++    ulong sku_cfg;
++    u64 phys_sdram_size, phys_sdram_2_size;
++    if (!size)
++        return -EINVAL;
++
++#ifdef CONFIG_SKUGPIO
++    sku_cfg = ((readl(GPIO5_BASE_ADDR + PDIR) & 0x70) >> 4); // GPIO5_IO_BIT(4~6)
++#endif
++#ifdef CONFIG_SKUADC
++    sku_cfg = sku_adc();
++#endif
++
++    if (sku_cfg == SKU_CFG_DDR_2G) {
++        phys_sdram_size   = 0x70000000; // 2GB
++        phys_sdram_2_size = 0ULL;          // 0GB
++    }
++    else if (sku_cfg == SKU_CFG_DDR_4G) {
++        phys_sdram_size   = 0x70000000; // 2GB
++        phys_sdram_2_size = 0x80000000; // 2GB -> Total 4GB
++    }
++    else if (sku_cfg == SKU_CFG_DDR_8G) {
++        phys_sdram_size   = 0x70000000;  // 2GB
++        phys_sdram_2_size = 0x180000000; // 6GB -> Total 8GB
++    }
++    else if (sku_cfg == SKU_CFG_DDR_16G) {
++        phys_sdram_size   = 0x70000000;  // 2GB
++        phys_sdram_2_size = 0x380000000; // 14GB -> Total 16GB
++    }
++    else {
++        phys_sdram_size   = 0x70000000; // Fallback to 2GB
++        phys_sdram_2_size = 0ULL;
++    }
++
++    *size = phys_sdram_size + phys_sdram_2_size;
++
++    return 0;
++}
++#ifdef CONFIG_FSL_FASTBOOT
++#ifdef CONFIG_ANDROID_RECOVERY
++int is_recovery_key_pressing(void)
++{
++	return 0;
++}
++#endif /*CONFIG_ANDROID_RECOVERY*/
++#endif /*CONFIG_FSL_FASTBOOT*/
+diff --git a/board/adlink/osm_imx95/osm_imx95.env b/board/adlink/osm_imx95/osm_imx95.env
+new file mode 100644
+index 00000000000..97d07847279
+--- /dev/null
++++ b/board/adlink/osm_imx95/osm_imx95.env
+@@ -0,0 +1,166 @@
++#include <env/nxp/imx_env.env>
++
++#ifdef CONFIG_ANDROID_SUPPORT
++splashpos=m,m
++splashimage=0x9FFF0000
++fdt_high=0xffffffffffffffff
++initrd_high=0xffffffffffffffff
++emmc_dev=0
++sd_dev=1
++boot_devices_mmcblk0=soc/42800000.bus/42850000.mmc
++boot_devices_mmcblk1=soc/42800000.bus/42860000.mmc
++#else
++
++#ifdef CONFIG_AHAB_BOOT
++sec_boot=yes
++#else
++sec_boot=no
++#endif
++
++#ifdef CONFIG_TARGET_IMX95_15X15_EVK
++jh_root_dtb=imx95-15x15-evk-root.dtb
++jh_mmcboot=setenv fdtfile ${jh_root_dtb};
++	setenv jh_clk kvm.enable_virt_at_load=false cpuidle.off=1 clk_ignore_unused kvm-arm.mode=nvhe;
++	setenv jh_root_mem 0x58000000@0x90000000,0x100000000@0x180000000;
++	if run loadimage; then
++		run mmcboot;
++	else run jh_netboot; fi;
++jh_netboot=setenv fdtfile ${jh_root_dtb};
++	setenv jh_root_mem 0x58000000@0x90000000,0x100000000@0x180000000;
++	setenv jh_clk kvm.enable_virt_at_load=false cpuidle.off=1 clk_ignore_unused kvm-arm.mode=nvhe; run netboot;
++#else
++jh_root_dtb=imx95-19x19-evk-root.dtb
++jh_mmcboot=setenv fdtfile ${jh_root_dtb};
++	setenv jh_clk kvm.enable_virt_at_load=false cpuidle.off=1 clk_ignore_unused kvm-arm.mode=nvhe;
++	setenv jh_root_mem 0x58000000@0x90000000,0x300000000@0x180000000;
++	if run loadimage; then
++		run mmcboot;
++	else run jh_netboot; fi;
++jh_netboot=setenv fdtfile ${jh_root_dtb};
++	setenv jh_root_mem 0x58000000@0x90000000,0x300000000@0x180000000;
++	setenv jh_clk kvm.enable_virt_at_load=false cpuidle.off=1 clk_ignore_unused kvm-arm.mode=nvhe; run netboot;
++#endif
++
++domu-android-auto=no
++xenhyper_bootargs=console=dtuart dom0_mem=4096M dom0_max_vcpus=2 pci-passthrough=on
++xenlinux_bootargs=
++xenlinux_console=hvc0 earlycon=xen
++xenlinux_addr=0x9c000000
++dom0fdt_file=CONFIG_DEFAULT_FDT_FILE
++xenboot_common=${get_cmd} ${loadaddr} xen;
++	${get_cmd} ${fdt_addr} ${dom0fdt_file};
++	${get_cmd} ${xenlinux_addr} ${image};
++	fdt addr ${fdt_addr};
++	fdt resize 256;
++	fdt mknode /chosen module@0;
++	fdt set /chosen/module@0 reg <0x00000000 ${xenlinux_addr} 0x00000000 0x${filesize}>;
++	fdt set /chosen/module@0 bootargs "${bootargs} ${xenlinux_bootargs}";
++	fdt set /soc/bus@49000000/iommu@490d0000 status disabled;
++	fdt set /chosen/module@0 compatible "xen,linux-zimage" "xen,multiboot-module";
++	setenv bootargs ${xenhyper_bootargs};
++	booti ${loadaddr} - ${fdt_addr};
++xennetboot=setenv get_cmd dhcp;setenv console ${xenlinux_console};setenv jh_clk kvm.enable_virt_at_load=false clk_ignore_unused;run netargs;run xenboot_common;
++xenmmcboot=setenv get_cmd "fatload mmc ${mmcdev}:${mmcpart}";setenv console ${xenlinux_console};setenv jh_clk kvm.enable_virt_at_load=false clk_ignore_unused;run mmcargs;run xenboot_common;
++
++sr_ir_v2_cmd=cp.b ${fdtcontroladdr} ${fdt_addr_r} 0x20000; fdt addr ${fdt_addr_r};
++	fdt set /soc/bus@44000000/mailbox@445b0000/sram@445b1000/scmi-sram-section@0 reg <0x00000000 0x00000080>;
++	fdt rm /soc/mailbox@47530000;
++	fdt rm /soc/usb@4c010010;
++
++initrd_addr=0x93800000
++initrd_high=0xffffffffffffffff
++emmc_dev=0
++sd_dev=1
++scriptaddr=0x93500000
++kernel_addr_r=CONFIG_SYS_LOAD_ADDR
++image=Image
++splashimage=0xA0000000
++console=ttyLP0,115200 earlycon
++fdt_addr_r=0x93000000
++fdt_addr=0x93000000
++cntr_addr=0xA8000000
++cntr_file=os_cntr_signed.bin
++boot_fit=no
++fdtfile=CONFIG_DEFAULT_FDT_FILE
++bootm_size=0x10000000
++mmcdev=CONFIG_ENV_MMC_DEVICE_INDEX
++mmcpart=1
++mmcroot=/dev/mmcblk1p2 rootwait rw
++mmcautodetect=yes
++mmcargs=setenv bootargs ${jh_clk} ${mcore_args} console=${console} root=${mmcroot}
++prepare_mcore=setenv mcore_args pd_ignore_unused;
++loadbootscript=fatload mmc ${mmcdev}:${mmcpart} ${loadaddr} ${script};
++bootscript=echo Running bootscript from mmc ...; source
++loadimage=fatload mmc ${mmcdev}:${mmcpart} ${loadaddr} ${image}
++loadfdt=fatload mmc ${mmcdev}:${mmcpart} ${fdt_addr_r} ${fdtfile}
++loadcntr=fatload mmc ${mmcdev}:${mmcpart} ${cntr_addr} ${cntr_file}
++auth_os=booti ${cntr_addr}
++boot_os=booti ${loadaddr} - ${fdt_addr_r};
++mmcboot=echo Booting from mmc ...;
++		run mmcargs;
++		if test ${sec_boot} = yes; then
++			run auth_os;
++		else
++			if test ${boot_fit} = yes || test ${boot_fit} = try; then
++				bootm ${loadaddr};
++			else
++				if run loadfdt; then
++					run boot_os;
++				else
++					echo WARN: Cannot load the DT;
++				fi;
++			fi;
++		fi;
++netargs=setenv bootargs ${jh_clk} ${mcore_args} console=${console} root=/dev/nfs
++		ip=dhcp nfsroot=${serverip}:${nfsroot},v3,tcp
++netboot=echo Booting from net ...;
++		run netargs;
++		if test ${ip_dyn} = yes; then
++			setenv get_cmd dhcp;
++		else
++			setenv get_cmd tftp;
++		fi;
++		if test ${sec_boot} = yes; then
++			${get_cmd} ${cntr_addr} ${cntr_file};
++			run auth_os;
++		else
++			${get_cmd} ${loadaddr} ${image};
++			if test ${boot_fit} = yes || test ${boot_fit} = try; then
++				bootm ${loadaddr};
++			else
++				if ${get_cmd} ${fdt_addr_r} ${fdtfile}; then
++					run boot_os;
++				else
++					echo WARN: Cannot load the DT;
++				fi;
++			fi;
++		fi;
++bsp_bootcmd=echo Running BSP bootcmd ...;
++			mmc dev ${mmcdev}; if mmc rescan; then
++			if run loadbootscript; then
++				run bootscript;
++			else
++				if test ${sec_boot} = yes; then
++					if run loadcntr; then
++						run mmcboot;
++					else run netboot;
++					fi;
++				else
++					if run loadimage; then
++						run mmcboot;
++					else
++						if test ${mmcdev} = 1; then 
++							setenv mmcdev 0 ;setenv mmcroot /dev/mmcblk0p2 rootwait rw ; saveenv; mmc dev ${mmcdev};
++						else
++							setenv mmcdev 1 ;setenv mmcroot /dev/mmcblk1p2 rootwait rw ; saveenv; mmc dev ${mmcdev};
++						fi;
++						if run loadimage; then
++							run mmcboot;
++						else run netboot;
++						fi;
++					fi;
++				fi;
++			fi;
++		fi;
++
++#endif
+diff --git a/board/adlink/osm_imx95/spl.c b/board/adlink/osm_imx95/spl.c
+new file mode 100644
+index 00000000000..d6635ec6829
+--- /dev/null
++++ b/board/adlink/osm_imx95/spl.c
+@@ -0,0 +1,139 @@
++// SPDX-License-Identifier: GPL-2.0+
++/*
++ * Copyright 2025-2026 NXP
++ */
++
++#include <hang.h>
++#include <init.h>
++#include <spl.h>
++#include <asm/global_data.h>
++#include <asm/sections.h>
++#include <asm/arch/clock.h>
++#include <asm/arch/mu.h>
++#include <asm/arch/sys_proto.h>
++#include <asm/arch-imx9/bbsm.h>
++#include <asm/mach-imx/boot_mode.h>
++#include <asm/mach-imx/ele_api.h>
++#include <asm/mach-imx/qb.h>
++#include <asm/gpio.h>
++#include <linux/delay.h>
++
++DECLARE_GLOBAL_DATA_PTR;
++
++int spl_board_boot_device(enum boot_device boot_dev_spl)
++{
++	switch (boot_dev_spl) {
++	case SD1_BOOT:
++	case MMC1_BOOT:
++		return BOOT_DEVICE_MMC1;
++	case SD2_BOOT:
++	case MMC2_BOOT:
++		return BOOT_DEVICE_MMC2;
++	case USB_BOOT:
++	case USB2_BOOT:
++		return BOOT_DEVICE_BOARD;
++	case QSPI_BOOT:
++		return BOOT_DEVICE_SPI;
++	default:
++		return BOOT_DEVICE_NONE;
++	}
++}
++
++void spl_board_init(void)
++{
++	int ret;
++	u32 bd;
++
++	puts("Normal Boot\n");
++
++	ret = ele_start_rng();
++	if (ret)
++		printf("Fail to start RNG: %d\n", ret);
++
++#ifdef CONFIG_SPL_IMX_BBSM
++	ret = bbsm_tamper_detect_enable();
++	if (ret)
++		printf("Failed to enable BBSM Tamper Detection: %d\n", ret);
++#endif
++
++	bd = spl_boot_device();
++	if (bd == BOOT_DEVICE_BOARD) { /* USB */
++		ret = power_on_hsio();
++		if (ret)
++			printf("power on hsio is failed\n");
++	}
++
++	if (IS_ENABLED(CONFIG_SPL_IMX_QB))
++		spl_qb_save();
++}
++
++static void flexspi_nor_reset(void)
++{
++	int ret;
++	struct gpio_desc desc;
++
++	/* 15x15 EVK use M.2 QSPI card, not support booting */
++	if (IS_ENABLED(CONFIG_TARGET_IMX95_15X15_EVK))
++		return;
++
++	ret = dm_gpio_lookup_name("GPIO5_11", &desc);
++	if (ret) {
++		printf("%s lookup GPIO5_11 failed ret = %d\n", __func__, ret);
++		return;
++	}
++
++	ret = dm_gpio_request(&desc, "XSPI_RST_B");
++	if (ret) {
++		printf("%s request XSPI_RST_B failed ret = %d\n", __func__, ret);
++		return;
++	}
++
++	/* assert the XSPI_RST_B */
++	dm_gpio_set_dir_flags(&desc, GPIOD_IS_OUT | GPIOD_IS_OUT_ACTIVE | GPIOD_ACTIVE_LOW);
++	udelay(200); /* 50 ns at least, so use 200ns */
++	dm_gpio_set_value(&desc, 0); /* deassert the XSPI_RST_B */
++}
++
++void board_init_f(ulong dummy)
++{
++	int ret;
++
++	/* Clear the BSS. */
++	memset(__bss_start, 0, __bss_end - __bss_start);
++
++#ifdef CONFIG_SPL_RECOVER_DATA_SECTION
++	if (IS_ENABLED(CONFIG_SPL_BUILD))
++		spl_save_restore_data();
++#endif
++
++	timer_init();
++
++	/* Need dm_init() to run before any SCMI calls can be made. */
++	spl_early_init();
++
++	/* Need enable SCMI drivers and ELE driver before enabling console */
++	ret = imx9_probe_mu();
++	if (ret)
++		hang(); /* if MU not probed, nothing can output, just hang here */
++
++	arch_cpu_init();
++
++	preloader_console_init();
++
++	debug("SOC: 0x%x\n", gd->arch.soc_rev);
++	debug("LC: 0x%x\n", gd->arch.lifecycle);
++
++	get_reset_reason(true, false);
++
++	disable_smmuv3();
++
++	flexspi_nor_reset();
++
++	board_init_r(NULL, 0);
++}
++
++#ifdef CONFIG_ANDROID_SUPPORT
++int board_get_emmc_id(void) {
++	return 0;
++}
++#endif
+diff --git a/include/configs/osm_imx95.h b/include/configs/osm_imx95.h
+new file mode 100644
+index 00000000000..2de348a1a76
+--- /dev/null
++++ b/include/configs/osm_imx95.h
+@@ -0,0 +1,35 @@
++/* SPDX-License-Identifier: GPL-2.0+ */
++/*
++ * Copyright 2025 NXP
++ */
++
++#ifndef __IMX95_EVK_H
++#define __IMX95_EVK_H
++
++#include <linux/sizes.h>
++#include <linux/stringify.h>
++#include <asm/arch/imx-regs.h>
++
++#define CFG_SYS_INIT_RAM_ADDR	0x90000000
++#define CFG_SYS_INIT_RAM_SIZE	0x200000
++
++#define CFG_SYS_SDRAM_BASE		0x90000000
++#define PHYS_SDRAM				0x90000000
++
++#define PHYS_SDRAM_SIZE			0x70000000 /* 2GB - 256MB DDR */
++#ifdef CONFIG_TARGET_IMX95_15X15_EVK
++#define PHYS_SDRAM_2_SIZE		0x180000000 /* 6GB (Totally 8GB) */
++#else
++#define PHYS_SDRAM_2_SIZE		0x380000000 /* 14GB (Totally 16GB) */
++#endif
++
++#define CFG_SYS_SECURE_SDRAM_BASE	0x8A000000 /* Secure DDR region for A55, SPL could use first 2MB */
++#define CFG_SYS_SECURE_SDRAM_SIZE	0x06000000
++
++#define WDOG_BASE_ADDR			WDG3_BASE_ADDR
++
++#ifdef CONFIG_ANDROID_SUPPORT
++#include "imx95_evk_android.h"
++#endif
++
++#endif
+-- 
+2.43.0
+

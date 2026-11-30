@@ -1,0 +1,120 @@
+From b48c88842d50e51ca9078bd5d9f8548d185ef240 Mon Sep 17 00:00:00 2001
+From: "shangavelan.m" <shangavelan.m@adlinktech.com>
+Date: Wed, 25 Nov 2026 16:32:55 +0530
+Subject: [PATCH] OSM-IMX95: Add phy led dts support
+
+Signed-off-by: shangavelan.m <shangavelan.m@adlinktech.com>
+Upstream-Status: Inappropriate [board-specific]
+---
+ drivers/gpio/gpio-adl1000.c            | 20 +++++++++-----------
+ drivers/net/phy/realtek/realtek_main.c | 15 +++++++++++----
+ 2 files changed, 20 insertions(+), 15 deletions(-)
+
+diff --git a/drivers/gpio/gpio-adl1000.c b/drivers/gpio/gpio-adl1000.c
+index f58ea276d5900..efcb29cd699b9 100644
+--- a/drivers/gpio/gpio-adl1000.c
++++ b/drivers/gpio/gpio-adl1000.c
+@@ -40,14 +40,6 @@
+ #define ADL1000_INT_VER1	0x2f
+ 
+ #define ADL1000_NPIN		24
+-
+-
+-static const struct i2c_device_id adl1000_id[] = {
+-	{ "adl1000", ADL1000_NPIN , },
+-	{ }
+-};
+-MODULE_DEVICE_TABLE(i2c, adl1000_id);
+-
+ #define MAX_BANK 6
+ #define BANK_SZ 8
+ #define MAX_LINE	(MAX_BANK * BANK_SZ)
+@@ -846,15 +838,21 @@ static void adl1000_remove(struct i2c_client *client)
+ 	regulator_disable(chip->regulator);
+ }
+ 
+-
++static const struct i2c_device_id adl1000_id[] = {
++	{ "adl1000", 24 , },
++	{ "adl1000a", 16 , },
++	{ }
++};
++MODULE_DEVICE_TABLE(i2c, adl1000_id);
++ 
+ static const struct of_device_id adl1000_dt_ids[] = {
+ 	{ .compatible = "adlink,adl1000", },
++	{ .compatible = "adlink,adl1000a", },
+ 	{ }
+ };
+-
++ 
+ MODULE_DEVICE_TABLE(of, adl1000_dt_ids);
+ 
+-
+ static struct i2c_driver adl1000_driver = {
+ 	.driver = {
+ 		.name	= "adl1000",
+diff --git a/drivers/net/phy/realtek/realtek_main.c b/drivers/net/phy/realtek/realtek_main.c
+index 1a6b65c638539..b2670d0faa7ce 100644
+--- a/drivers/net/phy/realtek/realtek_main.c
++++ b/drivers/net/phy/realtek/realtek_main.c
+@@ -179,6 +179,7 @@ struct rtl821x_priv {
+ 	struct clk *clk;
+ 	/* rtl8211f */
+ 	u16 iner;
++	u32 led_vals[2];
+ };
+ 
+ static int rtl821x_read_page(struct phy_device *phydev)
+@@ -239,9 +240,11 @@ static int rtl821x_probe(struct phy_device *phydev)
+ 						   "realtek,aldps-enable");
+ 	priv->disable_clk_out = of_property_read_bool(dev->of_node,
+ 						      "realtek,clkout-disable");
++	priv->led_vals[0] = 0;
++	priv->led_vals[1] = 0;
++	of_property_read_u32_array(dev->of_node, "adlink,led" , priv->led_vals, 2);
+ 
+ 	phydev->priv = priv;
+-
+ 	return 0;
+ }
+ 
+@@ -671,6 +674,7 @@ static int rtl8211f_config_phy_eee(struct phy_device *phydev)
+ 
+ static int rtl8211f_config_init(struct phy_device *phydev)
+ {
++	struct rtl821x_priv *priv = phydev->priv;
+ 	struct device *dev = &phydev->mdio.dev;
+ 	int ret;
+ 
+@@ -691,13 +695,15 @@ static int rtl8211f_config_init(struct phy_device *phydev)
+ 			ERR_PTR(ret));
+ 		return ret;
+ 	}
+-	ret = phy_modify_paged_changed(phydev, 0xd04, 0x10, 0x4f20, 0x205b);
++
++	if((priv->led_vals[0]!=0)&&(priv->led_vals[0]!=0))
++		phy_modify_paged_changed(phydev, 0xd04, 0x10, priv->led_vals[0],priv->led_vals[1]);
++
+ 	if (ret < 0) {
+ 		dev_err(dev, "failed to modify paged register 0xd04: %pe\n",
+ 			ERR_PTR(ret));
+ 		return ret;
+ 	}
+-
+ 	return rtl8211f_config_phy_eee(phydev);
+ }
+ 
+@@ -777,7 +783,8 @@ static int rtl821x_resume(struct phy_device *phydev)
+ 		return ret;
+ 
+ 	msleep(20);
+-
++	rtl8211f_config_init(phydev);
++	rtl8211f_config_intr(phydev);
+ 	return 0;
+ }
+ 
+-- 
+2.43.0
+

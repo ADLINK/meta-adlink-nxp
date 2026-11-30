@@ -1,0 +1,4 @@
+#include "osm-imx95-eb4.dts"
+#include "lt9611-eb4.dtsi"
+#include "g156hat02.6-eb4.dtsi"
+#include "ov13855-eb4.dtsi"
