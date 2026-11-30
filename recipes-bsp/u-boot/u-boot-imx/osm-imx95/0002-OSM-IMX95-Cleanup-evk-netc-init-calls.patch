@@ -1,0 +1,49 @@
+From dccc207722e3ecd1be30c419a4b3d7e980589de0 Mon Sep 17 00:00:00 2001
+From: "shangavelan.m" <shangavelan.m@adlinktech.com>
+Date: Thu, 26 Nov 2026 16:53:34 +0530
+Subject: [PATCH] OSM-IMX95: Cleanup evk netc init calls
+
+Signed-off-by: shangavelan.m <shangavelan.m@adlinktech.com>
+Upstream-Status: Inappropriate [board-specific]
+---
+ board/adlink/lec_imx95/Kconfig     | 2 +-
+ board/adlink/osm_imx95/Kconfig     | 2 +-
+ board/adlink/osm_imx95/osm_imx95.c | 2 ++
+ 3 files changed, 4 insertions(+), 2 deletions(-)
+
+diff --git a/board/adlink/lec_imx95/Kconfig b/board/adlink/lec_imx95/Kconfig
+index b792a392250..f571e6cd8cb 100644
+--- a/board/adlink/lec_imx95/Kconfig
++++ b/board/adlink/lec_imx95/Kconfig
+@@ -1,4 +1,4 @@
+-if TARGET_LEC_IMX95 || TARGET_OSM_IMX95
++if TARGET_LEC_IMX95
+ 
+ config SYS_BOARD
+ 	default "lec_imx95"
+diff --git a/board/adlink/osm_imx95/Kconfig b/board/adlink/osm_imx95/Kconfig
+index 05e610ccecc..3494e82e921 100644
+--- a/board/adlink/osm_imx95/Kconfig
++++ b/board/adlink/osm_imx95/Kconfig
+@@ -1,4 +1,4 @@
+-if TARGET_LEC_IMX95 || TARGET_OSM_IMX95
++if TARGET_OSM_IMX95
+ 
+ config SYS_BOARD
+ 	default "osm_imx95"
+diff --git a/board/adlink/osm_imx95/osm_imx95.c b/board/adlink/osm_imx95/osm_imx95.c
+index 47778cfaaf0..eaf27442644 100644
+--- a/board/adlink/osm_imx95/osm_imx95.c
++++ b/board/adlink/osm_imx95/osm_imx95.c
+@@ -271,6 +271,8 @@ void netc_init(void)
+ #ifdef CONFIG_TARGET_IMX95_15X15_EVK
+ 	netc_phy_rst("gpio@22_4", "ENET1_RST_B");
+ 	netc_phy_rst("gpio@22_5", "ENET2_RST_B");
++#elif defined(CONFIG_TARGET_OSM_IMX95)
++	//do nothing
+ #else
+ 	//netc_phy_rst("i2c5_io@21_2", "ENET1_RST_B");
+ 
+-- 
+2.43.0
+

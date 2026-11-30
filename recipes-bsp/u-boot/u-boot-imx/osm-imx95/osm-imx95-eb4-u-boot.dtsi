@@ -141,6 +141,14 @@
 	};
 };
 
+&pcie0 {
+	status = "disabled";
+};
+
+&usdhc3 {
+	status = "disabled";
+};
+
 &pinctrl_flexspi1 {
 	bootph-pre-ram;
 };

@@ -19,9 +19,15 @@
 #define BRD_SM_CTRL_PCIE2_WAKE		0x8003	/* PCAL6408A-6 */
 #define BRD_SM_CTRL_BUTTON		0x8004	/* PCAL6408A-7 */
 
+#if 0
+&ele_if0 {
+	memory-region = <&ele_reserved>;
+};
+#endif
+
 / {
 	model = "Adlink i.MX95 osm-imx95 board";
-	compatible = "fsl,imx95-19x19-evk", "fsl,imx95", "adlink,osm-imx95";
+	compatible = "fsl,imx95-15x15-evk", "fsl,imx95", "adlink,osm-imx95";
 
 	aliases {
 		ethernet0 = &enetc_port0;
@@ -66,20 +72,74 @@
 	};
 
 	reserved-memory {
+		ranges;
 		#address-cells = <2>;
 		#size-cells = <2>;
-		ranges;
 
 		linux_cma: linux,cma {
 			compatible = "shared-dma-pool";
-			alloc-ranges = <0 0x80000000 0 0x7f000000>;
+			alloc-ranges = <0 0x80000000 0 0x7F000000>;
+			reusable;
 			size = <0 0x3c000000>;
 			linux,cma-default;
-			reusable;
+		};
+
+		vdev0vring0: vdev0vring0@88000000 {
+			reg = <0 0x88000000 0 0x8000>;
+			no-map;
+		};
+
+		vdev0vring1: vdev0vring1@88008000 {
+			reg = <0 0x88008000 0 0x8000>;
+			no-map;
+		};
+
+		vdev1vring0: vdev1vring0@88010000 {
+			reg = <0 0x88010000 0 0x8000>;
+			no-map;
+		};
+
+		vdev1vring1: vdev1vring1@88018000 {
+			reg = <0 0x88018000 0 0x8000>;
+			no-map;
+		};
+
+		vdevbuffer: vdevbuffer@88020000 {
+			compatible = "shared-dma-pool";
+			reg = <0 0x88020000 0 0x100000>;
+			no-map;
+		};
+
+		rsc_table: rsc-table@88220000 {
+			reg = <0 0x88220000 0 0x1000>;
+			no-map;
+		};
+
+		vpu_boot: vpu_boot@a0000000 {
+			reg = <0 0xa0000000 0 0x100000>;
+			no-map;
+		};
+
+		mali_protected: mali_protected {
+			reg = <0 0xa0100000 0 0x1000000>;
+			no-map;
+		};
+
+		ele_reserved: ele-reserved@a4120000 {
+			compatible = "shared-dma-pool";
+			reg = <0 0xa4120000 0 0x100000>;
+			no-map;
 		};
 	};
 
 	reg_vref_1v8: regulator-1p8v {
+		compatible = "regulator-fixed";
+		regulator-max-microvolt = <1800000>;
+		regulator-min-microvolt = <1800000>;
+		regulator-name = "+V1.8_SW";
+	};
+
+	reg_1p8v: regulator-1p8v {
 		compatible = "regulator-fixed";
 		regulator-max-microvolt = <1800000>;
 		regulator-min-microvolt = <1800000>;
@@ -139,6 +199,50 @@
 		enable-active-high;
 	};
 
+	cm7: imx95-cm7 {
+		compatible = "fsl,imx95-cm7";
+		mbox-names = "tx", "rx", "rxdb";
+		mboxes = <&mu7 0 1
+			  &mu7 1 1
+			  &mu7 3 1>;
+		memory-region = <&vdevbuffer>, <&vdev0vring0>, <&vdev0vring1>,
+				<&vdev1vring0>, <&vdev1vring1>, <&rsc_table>;
+		fsl,startup-delay-ms = <50>;
+		status = "okay";
+	};
+};
+
+&adc1 {
+	vref-supply = <&reg_vref_1v8>;
+	status = "okay";
+};
+
+&tpm5 {
+	pinctrl-names = "default";
+	pinctrl-0 = <&pinctrl_tpm5>;
+	pwm-rst;
+	status = "okay";
+};
+
+&tpm6 {
+	pinctrl-names = "default";
+	pinctrl-0 = <&pinctrl_tpm6>;
+	pwm-rst;
+	status = "okay";
+};
+
+//OSM CAN_A
+&flexcan1 {
+	pinctrl-names = "default";
+	pinctrl-0 = <&pinctrl_flexcan1>;
+	status = "okay";
+};
+
+//OSM CAN_B
+&flexcan3 {
+	pinctrl-names = "default";
+	pinctrl-0 = <&pinctrl_flexcan3>;
+	status = "okay";
 };
 
 &flexspi1 {
@@ -158,6 +262,15 @@
 		bootph-pre-ram;
 	};
 };
+#if 0
+&displaymix_irqsteer {
+	status = "okay";
+};
+
+&dpu {
+	status = "okay";
+};
+#endif
 
 &lpi2c2 {
 	#address-cells = <1>;
@@ -280,6 +393,7 @@
 	status = "okay";
 };
 
+
 //OSM SPI_C
 &lpspi7 {
 	fsl,spi-num-chipselects = <2>;
@@ -288,18 +402,10 @@
 	pinctrl-1 = <&pinctrl_lpspi7>;
 	cs-gpios = <&gpio2 4 GPIO_ACTIVE_LOW>,<&gpio2 25 GPIO_ACTIVE_LOW>;
 	status = "okay";
-
 };
 
 &mu7 {
 	status = "okay";
-};
-
-
-&pcie0 {
-    pinctrl-names = "default";
-    pinctrl-0 = <&pinctrl_pcie0>;
-    status = "disabled";
 };
 
 &netcmix_blk_ctrl {
@@ -369,6 +475,24 @@
 	status = "okay";
 };
 
+//sdio_b , EB4: wifi aw-cm276nf
+&usdhc3 {
+	#address-cells = <1>;
+	#size-cells = <0>;
+	pinctrl-names = "default", "state_100mhz", "state_200mhz", "sleep";
+	pinctrl-0 = <&pinctrl_usdhc3>;
+	pinctrl-1 = <&pinctrl_usdhc3_100mhz>;
+	pinctrl-2 = <&pinctrl_usdhc3_200mhz>;
+	pinctrl-3 = <&pinctrl_usdhc3>;
+
+	//vmmc-supply = <&reg_usdhc3_vmmc>;
+	bus-width = <4>;
+	keep-power-in-suspend;
+	non-removable;
+	wakeup-source;
+	status = "okay";
+};
+
 &scmi_misc {
 	nxp,ctrl-ids = <BRD_SM_CTRL_SD3_WAKE	FALLING_EDGE
 			BRD_SM_CTRL_PCIE1_WAKE	FALLING_EDGE
@@ -429,10 +553,6 @@
 			IMX95_PAD_XSPI1_DATA4__GPIO5_IO_BIT4			0x1fe	//not pull down,not pull up ,Fast slew rate, drive X6
 			//GPIO_A5_1V8
 			IMX95_PAD_XSPI1_DATA5__GPIO5_IO_BIT5			0x1fe	//not pull down,not pull up ,Fast slew rate, drive X6
-			//GPIO_B0_1V8
-			IMX95_PAD_XSPI1_DATA6__GPIO5_IO_BIT6			0x1fe	//not pull down,not pull up ,Fast slew rate, drive X6
-			//GPIO_B1_1V8
-			IMX95_PAD_XSPI1_DATA7__GPIO5_IO_BIT7			0x1fe	//not pull down,not pull up ,Fast slew rate, drive X6
 			//USB1_OC#_1V8
 			IMX95_PAD_ENET2_MDC__GPIO4_IO_BIT14				0x1fe	//not pull down,not pull up ,Fast slew rate, drive X6
 			//USB2_OC#_1V8
@@ -560,12 +680,6 @@
 		>;
 	};
 
-	pinctrl_mipi_dsi_csi: mipidsigrp {
-		fsl,pins = <
-			IMX95_PAD_XSPI1_DATA6__GPIO5_IO_BIT6			0x31e
-		>;
-	};
-
 	pinctrl_pcie0: pcie0grp {
 		fsl,pins = <
 			IMX95_PAD_GPIO_IO32__HSIOMIX_TOP_PCIE1_CLKREQ_B		0x40000b1e
@@ -607,6 +721,13 @@
 			IMX95_PAD_GPIO_IO26__SAI3_TX_SYNC			0x31e
 			IMX95_PAD_GPIO_IO20__SAI3_RX_DATA_BIT0			0x31e
 			IMX95_PAD_GPIO_IO21__SAI3_TX_DATA_BIT0			0x31e
+		>;
+	};
+
+	pinctrl_tpm: tpmgrp {
+		fsl,pins = <
+			IMX95_PAD_XSPI1_DATA6__GPIO5_IO_BIT6	0x31e	/* TPM_IRQ_N */
+			IMX95_PAD_XSPI1_DATA7__GPIO5_IO_BIT7	0x3fe	/* TPM_RST_N (pull-up) */
 		>;
 	};
 
@@ -774,6 +895,12 @@
 	fsl,sai-mclk-direction-output;
 	status = "okay";
 };
+#if 0
+&vpuctrl {
+	boot = <&vpu_boot>;
+	sram = <&sram1>;
+};
+#endif
 //I2S_A
 &sai3 {
 	#sound-dai-cells = <0>;
@@ -792,3 +919,4 @@
 	fsl,sai-mclk-direction-output;
 	status = "okay";
 };
+
