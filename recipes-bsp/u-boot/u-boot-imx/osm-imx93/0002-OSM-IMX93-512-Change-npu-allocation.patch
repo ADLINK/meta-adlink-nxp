@@ -1,0 +1,28 @@
+From 324c21ccdb83fc4c4d243755f2caf8e658496d4b Mon Sep 17 00:00:00 2001
+From: "shangavelan.m" <shangavelan.m@adlinktech.com>
+Date: Fri, 11 Dec 2026 12:01:39 +0530
+Subject: [PATCH] OSM-IMX93 :Change npu allocation name so uboot can delete it
+ properly
+
+Signed-off-by: shangavelan.m <shangavelan.m@adlinktech.com>
+Upstream-Status: Inappropriate [vendor board support]
+---
+ arch/arm/mach-imx/imx9/soc.c | 2 +-
+ 1 file changed, 1 insertion(+), 1 deletion(-)
+
+diff --git a/arch/arm/mach-imx/imx9/soc.c b/arch/arm/mach-imx/imx9/soc.c
+index ca14a2de7cc..3485af4db1c 100644
+--- a/arch/arm/mach-imx/imx9/soc.c
++++ b/arch/arm/mach-imx/imx9/soc.c
+@@ -672,7 +672,7 @@ static int disable_npu_nodes(void *blob)
+ {
+ 	static const char * const nodes_path_npu[] = {
+ 		"/ethosu",
+-		"/reserved-memory/ethosu_region@C0000000"
++		"/reserved-memory/ethosu_region@9c000000"
+ 	};
+ 
+ 	return delete_fdt_nodes(blob, nodes_path_npu, ARRAY_SIZE(nodes_path_npu));
+-- 
+2.43.0
+
