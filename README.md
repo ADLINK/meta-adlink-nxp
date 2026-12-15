@@ -2,7 +2,7 @@
 
 - Kernel version: 6.18.x
 - Kernel support by Adlink(continuing).
-- Manifest of the Yocto BSP is [here](https://github.com/ADLINK/adlink-manifest).
+- Manifest of the Yocto BSP is [here](https://github.com/ADLINK/adlink-manifest/tree/lec-imx-yocto-wrynose).
 
 
 
